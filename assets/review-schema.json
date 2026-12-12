@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "General Orchestrator Review",
+  "type": "object",
+  "required": ["verdict", "summary", "issues", "checks"],
+  "additionalProperties": true,
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "fail"]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "severity", "problem", "required_fix"],
+        "additionalProperties": true,
+        "properties": {
+          "id": { "type": "string" },
+          "severity": {
+            "type": "string",
+            "enum": ["blocker", "major", "minor"]
+          },
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "problem": { "type": "string", "minLength": 1 },
+          "evidence": { "type": "string" },
+          "required_fix": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["command", "result", "summary"],
+        "additionalProperties": true,
+        "properties": {
+          "command": { "type": "string" },
+          "result": {
+            "type": "string",
+            "enum": ["pass", "fail", "not-run", "unavailable"]
+          },
+          "summary": { "type": "string" }
+        }
+      }
+    }
+  }
+}

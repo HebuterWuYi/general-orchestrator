@@ -1,0 +1,7 @@
+interface:
+  display_name: "General Orchestrator"
+  short_description: "Cross-harness lead / implementer / reviewer orchestration"
+  default_prompt: "Use $general-orchestrator to run this task with a separate implementation agent and review agent."
+
+policy:
+  allow_implicit_invocation: true
