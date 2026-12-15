@@ -67,7 +67,7 @@ review_passed
 | `approve-brief` | 记录用户已确认 brief | `--run [--brief <file>]` |
 | `roles` | 校验并保存两个角色 | `--run --file <json>` 或 `--json` 或分角色 flags |
 | `start` | 进入第 1 轮 | `--run` |
-| `invoke` | 渲染 prompt、构造命令、启动 job | `--run --role --round [--dry-run] [--foreground]` |
+| `invoke` | 渲染 prompt、构造命令、启动 job（默认不设硬超时） | `--run --role --round [--timeout <min|0>] [--dry-run] [--foreground]` |
 | `wait` | 轮询 job 状态，最多 9 分钟/次 | `--job <file> --max-seconds 540` |
 | `status` | 查看 phase/round/jobs/工件 | `--run` |
 | `record-implementation` | 校验实现报告，进入 reviewing | `--run --round` |

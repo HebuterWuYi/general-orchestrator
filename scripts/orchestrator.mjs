@@ -31,6 +31,7 @@ import {
   EFFORTS,
   buildInvocation,
   normalizeRoles,
+  parseTimeoutMin,
   roleEnv,
 } from './lib/adapters.mjs';
 import {
@@ -560,7 +561,7 @@ function buildJob(roleName, roleConfig, state, round, paths, options = {}) {
     effort: roleConfig.effort,
     fullAuto: roleName === 'implementer' ? roleConfig.fullAuto : false,
     network: roleConfig.network,
-    timeoutMin: roleConfig.timeoutMin,
+    timeoutMin: options.timeoutMin !== undefined ? options.timeoutMin : roleConfig.timeoutMin,
     mockBehavior: roleConfig.mockBehavior,
     command: invocation.command,
     args: invocation.args,
@@ -625,7 +626,12 @@ async function invoke(flags) {
   const paths = artifactPaths(runDir, round);
   ensureDir(paths.dir);
   const dryRun = toBool(flags['dry-run']);
-  const job = buildJob(roleName, roleConfig, state, round, paths, { persist: !dryRun });
+  const timeoutOverride =
+    flags.timeout !== undefined ? parseTimeoutMin(flags.timeout, '--timeout') : undefined;
+  const job = buildJob(roleName, roleConfig, state, round, paths, {
+    persist: !dryRun,
+    timeoutMin: timeoutOverride,
+  });
 
   if (dryRun) {
     return output({
@@ -637,6 +643,7 @@ async function invoke(flags) {
       harness: job.harness,
       model: job.model,
       effort: job.effort,
+      timeoutMin: job.timeoutMin,
       command: job.command,
       args: job.args,
       cwd: job.cwd,
@@ -984,28 +991,40 @@ async function runJob(job, options = {}) {
   }
 
   let timedOut = false;
-  const timeoutMs = Math.max(1, Number(job.timeoutMin) || 30) * 60 * 1000;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    appendLog(job, `[orchestrator] timeout after ${job.timeoutMin} minutes; killing worker tree`);
-    killProcessTree(child.pid);
-    const force = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        // Already gone.
-      }
-    }, 5000);
-    force.unref();
-  }, timeoutMs);
-  timer.unref();
+  let timer = null;
+  const parsedTimeoutMin =
+    job.timeoutMin === null || job.timeoutMin === undefined || job.timeoutMin === ''
+      ? null
+      : Number(job.timeoutMin);
+  if (Number.isFinite(parsedTimeoutMin) && parsedTimeoutMin > 0) {
+    const timeoutMs = parsedTimeoutMin * 60 * 1000;
+    timer = setTimeout(() => {
+      timedOut = true;
+      appendLog(job, `[orchestrator] timeout after ${parsedTimeoutMin} minutes; killing worker tree`);
+      killProcessTree(child.pid);
+      const force = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // Already gone.
+        }
+      }, 5000);
+      force.unref();
+    }, timeoutMs);
+    timer.unref();
+  } else {
+    appendLog(
+      job,
+      '[orchestrator] timeout: disabled (lead polls progress; worker is not killed on wall clock)',
+    );
+  }
 
   await new Promise((resolve) => {
     let settled = false;
     const finish = (patch) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       try {
         fs.closeSync(fd);
       } catch {
@@ -1022,12 +1041,13 @@ async function runJob(job, options = {}) {
       });
     });
     child.on('close', (code, signal) => {
-      const artifactExists = settleReviewArtifact(job);
+      // Never extract partial/stale review JSON from a timed-out or crashed worker log.
+      const artifactExists = !timedOut && code === 0 ? settleReviewArtifact(job) : false;
       let status = 'done';
       let reason = null;
       if (timedOut) {
         status = 'failed';
-        reason = `timeout after ${job.timeoutMin} minutes`;
+        reason = `timeout after ${parsedTimeoutMin} minutes`;
       } else if (code !== 0) {
         status = 'failed';
         reason = signal ? `worker terminated by ${signal}` : `worker exited with code ${code}`;
@@ -1070,6 +1090,32 @@ async function runJobCommand(flags, positional) {
     });
     return 1;
   }
+}
+
+function jobProgress(job) {
+  const nowMs = Date.now();
+  const startedMs = Date.parse(job.startedAt || job.createdAt || '');
+  const elapsedSec = Number.isFinite(startedMs) ? Math.max(0, Math.round((nowMs - startedMs) / 1000)) : null;
+  let logSizeBytes = 0;
+  let logUpdatedAt = null;
+  let logIdleSec = null;
+  if (job.logFile) {
+    try {
+      const st = fs.statSync(job.logFile);
+      logSizeBytes = st.size;
+      logUpdatedAt = st.mtime.toISOString();
+      logIdleSec = Math.max(0, Math.round((nowMs - st.mtimeMs) / 1000));
+    } catch {
+      // Log not created yet.
+    }
+  }
+  return {
+    alive: job.pid ? isProcessAlive(job.pid) : false,
+    elapsedSec,
+    logSizeBytes,
+    logUpdatedAt,
+    logIdleSec,
+  };
 }
 
 async function waitForJob(flags, positional) {
@@ -1118,6 +1164,8 @@ async function waitForJob(flags, positional) {
           waitTimedOut: true,
           jobId: job.jobId,
           status: job.status,
+          timeoutMin: job.timeoutMin ?? null,
+          progress: jobProgress(job),
           jobFile,
           logFile: job.logFile,
           expectedArtifact: job.expectedArtifact,
@@ -1151,7 +1199,9 @@ function status(flags) {
     harness: job.harness,
     model: job.model,
     effort: job.effort,
+    timeoutMin: job.timeoutMin ?? null,
     status: job.status,
+    progress: job.status === 'running' || job.status === 'pending' ? jobProgress(job) : null,
     exitCode: job.exitCode ?? null,
     reason: job.reason || null,
     expectedArtifact: job.expectedArtifact,
@@ -1320,7 +1370,7 @@ function help() {
       'approve-brief --run <runDir> [--brief <file>]',
       'roles --run <runDir> --file <roles.json> | --json <json> | --implementer-harness ... --reviewer-harness ...',
       'start --run <runDir>',
-      'invoke --run <runDir> --role implementer|reviewer [--round N] [--dry-run] [--foreground]',
+      'invoke --run <runDir> --role implementer|reviewer [--round N] [--timeout <min|0>] [--dry-run] [--foreground]',
       'wait --job <jobFile> [--max-seconds 540]',
       'status --run <runDir>',
       'record-implementation --run <runDir> [--round N]',

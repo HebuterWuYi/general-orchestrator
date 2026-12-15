@@ -15,6 +15,21 @@ const HARNESS_ALIASES = {
   antigravitycli: 'agy',
 };
 
+export function parseTimeoutMin(rawValue, label = 'role') {
+  if (rawValue === undefined || rawValue === null || rawValue === '' || rawValue === false) {
+    return null;
+  }
+  const lowered = String(rawValue).trim().toLowerCase();
+  if (lowered === '' || lowered === '0' || lowered === 'none' || lowered === 'off' || lowered === 'unlimited' || lowered === 'null') {
+    return null;
+  }
+  const num = Number(rawValue);
+  if (!Number.isFinite(num) || num < 0) {
+    throw new Error(`${label}: timeoutMin must be null/0 (no hard timeout) or a positive number (got "${rawValue}")`);
+  }
+  return num === 0 ? null : num;
+}
+
 export function normalizeRole(raw = {}, roleName) {
   const isImplementer = roleName === 'implementer';
   const harness = HARNESS_ALIASES[String(raw.harness || '').toLowerCase()] || String(raw.harness || '').toLowerCase();
@@ -28,7 +43,7 @@ export function normalizeRole(raw = {}, roleName) {
     sandbox: raw.sandbox || (isImplementer ? 'workspace-write' : 'read-only'),
     fullAuto: isImplementer ? toBool(raw.fullAuto) : false,
     network: isImplementer ? toBool(raw.network) : false,
-    timeoutMin: Number(raw.timeoutMin || (isImplementer ? 30 : 15)),
+    timeoutMin: parseTimeoutMin(raw.timeoutMin, `role "${roleName}"`),
     extraArgs: toList(raw.extraArgs),
     mockBehavior: raw.mockBehavior || 'pass',
     maxBudgetUsd: raw.maxBudgetUsd === undefined ? null : Number(raw.maxBudgetUsd),
@@ -42,9 +57,6 @@ export function normalizeRole(raw = {}, roleName) {
   }
   if (!SANDBOXES.includes(role.sandbox)) {
     throw new Error(`role "${roleName}": sandbox must be one of ${SANDBOXES.join(', ')}`);
-  }
-  if (!Number.isFinite(role.timeoutMin) || role.timeoutMin <= 0) {
-    throw new Error(`role "${roleName}": timeoutMin must be a positive number`);
   }
   if (harness !== 'mock' && !role.model && (harness === 'claude' || harness === 'codex')) {
     throw new Error(`role "${roleName}": model is required for harness "${harness}"`);

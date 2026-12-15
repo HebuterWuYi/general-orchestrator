@@ -268,12 +268,41 @@ function testStdoutOnlyReview() {
   return 'stdout-only review: verdict extracted from the final message';
 }
 
+function testNoHardTimeoutByDefaultAndOverride() {
+  const ctx = setupScenario('timeout-policy', 'pass');
+  const state = readState(ctx.runDir);
+  assert(state.roles.implementer.timeoutMin === null, 'implementer default timeoutMin should be null', state.roles);
+  assert(state.roles.reviewer.timeoutMin === null, 'reviewer default timeoutMin should be null', state.roles);
+
+  const dryUnlimited = mustOk(
+    runOrchestrator(
+      ['invoke', '--run', ctx.runDir, '--role', 'implementer', '--round', '1', '--timeout', '0', '--dry-run'],
+      ctx.workdir,
+    ),
+    'invoke --timeout 0 --dry-run',
+  );
+  assert(dryUnlimited.timeoutMin === null, '--timeout 0 should normalize to null', dryUnlimited);
+
+  const dryPositive = mustOk(
+    runOrchestrator(
+      ['invoke', '--run', ctx.runDir, '--role', 'implementer', '--round', '1', '--timeout', '45', '--dry-run'],
+      ctx.workdir,
+    ),
+    'invoke --timeout 45 --dry-run',
+  );
+  assert(dryPositive.timeoutMin === 45, '--timeout 45 should set 45', dryPositive);
+
+  fs.rmSync(ctx.root, { recursive: true, force: true });
+  return 'timeout policy: default null (no hard kill) and --timeout override';
+}
+
 function main() {
   const results = [];
   results.push(testHappyPath());
   results.push(testOneRework());
   results.push(testMaxRounds());
   results.push(testStdoutOnlyReview());
+  results.push(testNoHardTimeoutByDefaultAndOverride());
   const dryNotes = testDryRuns();
   process.stdout.write(
     `${JSON.stringify(

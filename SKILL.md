@@ -124,14 +124,14 @@ node "$SKILL\scripts\orchestrator.mjs" init --workdir "<项目绝对路径>" --t
     "sandbox": "workspace-write",
     "fullAuto": false,
     "network": false,
-    "timeoutMin": 30
+    "timeoutMin": null
   },
   "reviewer": {
     "harness": "claude",
     "model": "sonnet",
     "effort": "xhigh",
     "sandbox": "read-only",
-    "timeoutMin": 15
+    "timeoutMin": null
   }
 }
 ```
@@ -173,9 +173,13 @@ node "$SKILL\scripts\orchestrator.mjs" record-review --run "<runDir>" --round 1
   `state.round` 再走一遍“实现 → 审查”。
 - `blocked` → 第 3 轮仍 FAIL，停止并问用户。
 
-`invoke` 默认异步：它启动一个 detached 监督进程并立刻返回。`wait` 每次最多等 9 分钟
-（适配 Claude Code Bash 的 10 分钟上限）；看到 exit code 2 就再调用一次 `wait`。
-短任务/自测可用 `--foreground`；只检查命令可用 `--dry-run`。
+`invoke` 默认异步：它启动一个 detached 监督进程并立刻返回；在 Windows 环境下若子进程树易被短命 shell 回收，可使用 `--foreground` 在长运行任务里执行。默认 **不设置硬超时**（`timeoutMin: null` 或 `0`；也可用 `invoke --timeout 0` 单次覆盖），绝不因为耗时长就强杀仍在正常推进的实现者或审查者。
+
+#### 主导者轮询与异常唤醒规则（必守）
+
+- **不设审查/实现硬超时**：除非用户显式要求限时，否则保持 `timeoutMin: null`（关闭墙钟强杀）。
+- **超 30 分钟后每 15 分钟轮询进展**：派发后若超过 **30 分钟** 仍未完成，主导者每间隔 **15 分钟** 主动检查一次 `status --run <runDir>` / `wait --job <jobFile>` 或日志文件尾部（关注 `progress.alive`、`logUpdatedAt`、`logIdleSec`）。只要 worker 仍在活跃推进，就继续等待直到任务自然完成，绝不误杀。
+- **中断自动唤醒**：若轮询或返回结果发现 worker 因网络断连（如 `ECONNRESET`）、进程意外退出或崩溃而中断且未产出合法工件（此时脚本不会从残缺日志误抽旧 `review.json`），主导者应先检查现场保留的已完成进度、必要时写入断点续接说明，然后**自动重新唤醒**同一轮次继续完成（不计入审查返修轮次；同轮连续异常自动唤醒上限建议为 3 次，超过上限则停止并向用户报告根因）。
 
 ### 6. 验收与汇报
 
@@ -219,8 +223,7 @@ reworking(2) → reviewing(2) → reworking(3) → reviewing(3) → review_passe
 - **Harness 未安装/未登录/网络不可达**：未安装/未登录由 `doctor` 标明；网络/provider 不可达
   只能在真实调用失败的 `logs/<job>.log` 里发现。告诉用户装/登录/修网络，不要换掉用户选定的
   角色。例如 Gemini CLI 可能因网络代理报 `fetch failed`。
-- **命令失败/超时**：读 `logs/<job>.log` 的尾部；auth 问题让用户处理；超时可调大
-  `roles.json` 里的 `timeoutMin` 后重派同一轮。
+- **命令失败/意外中断**：读 `logs/<job>.log` 的尾部；auth 问题让用户处理；网络瞬断（如 `ECONNRESET`）或进程异常中断但现场已有进展时，整理断点说明后自动重新唤醒同一轮（不计入审查返修轮次，连续异常最多自动唤醒 3 次）。如需临时关闭或调整旧 run 的超时，直接传 `invoke --timeout 0`（无硬超时）或正数分钟。
 - **实现者提问**：worker 被要求不要提问；如果日志里出现阻塞问题，主导者问用户，更新
   brief 后重派同一轮（还没 record 的情况下）。
 - **审查 FAIL**：把 `review.json` 原样交给实现者；不要自己改代码，也不要替审查者降低标准。
